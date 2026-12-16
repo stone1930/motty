@@ -1,0 +1,64 @@
+name: Active session title (Wayland validation)
+on:
+  push:
+    branches: [validation/active-session-window-title-wayland]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VIVA_REF: 78865670b35e107c3f96ab605a3ac333aa739591
+jobs:
+  wayland:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: motty
+      - uses: actions/checkout@v7
+        with:
+          repository: vivaui/viva
+          ref: ${{ env.VIVA_REF }}
+          path: viva
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: motty/go.mod
+          cache-dependency-path: motty/go.sum
+      - name: Install a Wayland compositor and GTK runtime
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends sway libgtk-3-0t64 dbus-x11
+      - name: Build the GTK application
+        working-directory: motty
+        run: go build -tags vivagtk -o /tmp/motty-gtk ./cmd/motty
+      - name: Title unit tests (GTK)
+        working-directory: motty
+        run: go test -tags vivagtk ./internal/workbench -run '^TestWindowTitle' -count=1 -v -timeout 2m
+      - name: Native Wayland title in Sway
+        working-directory: motty
+        shell: bash
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
+          export GDK_BACKEND=wayland MOTTY_TITLE_WAYLAND_VALIDATION=1
+          printf 'output * mode 1280x800\nxwayland disable\n' > "$XDG_RUNTIME_DIR/sway.conf"
+          dbus-run-session -- bash -eu -o pipefail -c '
+            sway --unsupported-gpu -c "$XDG_RUNTIME_DIR/sway.conf" > "$XDG_RUNTIME_DIR/sway.log" 2>&1 &
+            pid=$!
+            trap "\\kill $pid 2>/dev/null || true; cat \"$XDG_RUNTIME_DIR/sway.log\"" EXIT
+            for i in $(seq 1 100); do
+              export SWAYSOCK="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name "sway-ipc.*.sock" -print -quit)"
+              sock="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name "wayland-*" -print -quit)"
+              if [ -n "$SWAYSOCK" ] && [ -n "$sock" ]; then
+                export WAYLAND_DISPLAY="${sock##*/}"
+                break
+              fi
+              kill -0 "$pid"
+              sleep 0.1
+            done
+            test -n "${SWAYSOCK:-}"
+            test -n "${WAYLAND_DISPLAY:-}"
+            test -z "${DISPLAY:-}"
+            swaymsg -r -t get_outputs
+            go test -tags vivagtk ./internal/workbench -run "^TestUnixNativeActiveSessionWindowTitle$" -count=1 -v -timeout 2m
+          '
