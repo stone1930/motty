@@ -1,0 +1,59 @@
+name: Active session title (Windows validation)
+
+on:
+  push:
+    branches: [validation/active-session-window-title-windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VIVA_REF: 78865670b35e107c3f96ab605a3ac333aa739591
+
+jobs:
+  windows:
+    name: Go tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check the sources out the way a Windows developer's git does
+        run: git config --global core.autocrlf true
+      - uses: actions/checkout@v7
+        with:
+          path: motty
+      - uses: actions/checkout@v7
+        with:
+          repository: vivaui/viva
+          ref: ${{ env.VIVA_REF }}
+          path: viva
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: motty/go.mod
+          cache-dependency-path: motty/go.sum
+      - name: Test Windows desktop icon resources and owned shortcuts
+        working-directory: motty
+        run: go test ./cmd/motty -run '^TestDesktop' -count=1 -timeout 2m
+      - name: Test remote tools platform handling
+        working-directory: motty
+        run: go test -short -run 'Test(Windows|Darwin|Docker)' ./internal/remotetools -count=1
+      - name: Test the packages that read checked-out data
+        working-directory: motty
+        run: go test ./internal/completion ./internal/sshconfig -count=1
+      - name: Test the Windows Pi launcher resolution
+        working-directory: motty
+        run: go test ./internal/ai/cli -run 'Test(Pi|ClaudeNPMShim)' -count=1
+      - name: Test the Windows local terminal's ConPTY and portable update
+        shell: bash
+        working-directory: motty
+        run: |
+          go test ./internal/localshell -run 'TestBundledConPTY' -count=1 -timeout 5m
+          go test ./internal/selfupdate -run 'TestSignedPortableUpgrade|TestPortableUpgradeRejects|TestWindowsPortable' -count=1 -timeout 5m
+      - name: Build Windows executable
+        if: ${{ !cancelled() }}
+        working-directory: motty
+        run: go build -o motty-validation.exe ./cmd/motty
+      - name: Test active session titles on Windows
+        if: ${{ !cancelled() }}
+        working-directory: motty
+        run: go test ./internal/workbench -run '^(TestWindowTitle|TestWindowsNativeActiveSessionWindowTitle)' -count=1 -v -timeout 2m
