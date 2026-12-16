@@ -4,8 +4,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/vivaui/viva/leaks"
-
 	"motty/internal/backup"
 )
 
@@ -18,5 +16,5 @@ func TestMain(m *testing.M) {
 	// The local terminal names this computer in what it paints; the goldens
 	// cannot depend on the machine that runs them.
 	localMachineName = func() (string, error) { return "test-host.local", nil }
-	os.Exit(leaks.Main(m))
+	os.Exit(runTitleTestMain(m))
 }

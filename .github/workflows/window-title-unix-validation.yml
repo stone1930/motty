@@ -1,0 +1,46 @@
+name: Active session title (Linux and macOS validation)
+on:
+  push:
+    branches: [validation/active-session-window-title-unix]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VIVA_REF: 78865670b35e107c3f96ab605a3ac333aa739591
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: motty
+      - uses: actions/checkout@v7
+        with:
+          repository: vivaui/viva
+          ref: ${{ env.VIVA_REF }}
+          path: viva
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: motty/go.mod
+          cache-dependency-path: motty/go.sum
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool libxcb1
+      - name: Build desktop application
+        working-directory: motty
+        run: go build ./cmd/motty
+      - name: Title unit tests
+        working-directory: motty
+        run: go test ./internal/workbench -run '^TestWindowTitle' -count=1 -v -timeout 2m
+      - name: Native X11 window title
+        if: runner.os == 'Linux'
+        working-directory: motty
+        run: xvfb-run -a go test ./internal/workbench -run '^TestUnixNativeActiveSessionWindowTitle$' -count=1 -v -timeout 2m
+      - name: Native Cocoa window title
+        if: runner.os == 'macOS'
+        working-directory: motty
+        run: go test ./internal/workbench -run '^TestUnixNativeActiveSessionWindowTitle$' -count=1 -v -timeout 2m
