@@ -1,0 +1,75 @@
+name: Contribution gate (full Go and race validation)
+
+on:
+  push:
+    branches: [validation/active-session-window-title-full-gate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VIVA_REF: 78865670b35e107c3f96ab605a3ac333aa739591
+  BASE_REF: b318c7bf626a20bd9b60dafdd626eac2a5bd97ab
+
+jobs:
+  gate:
+    name: ${{ matrix.check }} contribution gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [normal, race]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: motty
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          repository: vivaui/viva
+          ref: ${{ env.VIVA_REF }}
+          path: viva
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: motty/go.mod
+          cache-dependency-path: motty/go.sum
+      - name: Install mosh for interop
+        run: sudo apt-get update && sudo apt-get install -y mosh
+      - name: Exact repository formatting check
+        if: matrix.check == 'normal'
+        working-directory: motty
+        run: test -z "$(gofmt -l .)"
+      - name: Go vet full tree
+        if: matrix.check == 'normal' && !cancelled()
+        working-directory: motty
+        run: go vet ./...
+      - name: Full ordinary suite
+        id: ordinary
+        if: matrix.check == 'normal' && !cancelled()
+        working-directory: motty
+        run: go test ./... -count=1 -timeout 15m
+      - name: Full race suite
+        id: race
+        if: matrix.check == 'race'
+        working-directory: motty
+        env:
+          GOFLAGS: -p=1
+        run: go test -race ./... -count=1 -timeout 20m
+      # Do not turn a red feature gate green. Run the same suite on the
+      # unmodified base in the same runner to identify pre-existing failures.
+      - name: Baseline checkout when the feature gate fails
+        if: failure()
+        working-directory: motty
+        run: git checkout --detach "$BASE_REF"
+      - name: Baseline ordinary suite
+        if: failure() && matrix.check == 'normal'
+        working-directory: motty
+        run: go test ./... -count=1 -timeout 15m
+      - name: Baseline race suite
+        if: failure() && matrix.check == 'race'
+        working-directory: motty
+        env:
+          GOFLAGS: -p=1
+        run: go test -race ./... -count=1 -timeout 20m
